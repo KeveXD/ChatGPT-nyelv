@@ -21,7 +21,7 @@ async function copy(txt){try{await navigator.clipboard.writeText(txt);toast("Má
 function setView(v){active=v;document.querySelectorAll(".view").forEach(n=>n.hidden=n.id!==v);document.querySelectorAll(".nav button").forEach(b=>b.dataset.view===v?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"));if(v==="saved")showSaved();if(v==="practice")showPractice();window.scrollTo({top:0,behavior:"smooth"})}
 function clean(s){return String(s||"").trim().toLowerCase().replace(/[.!?]+$/,"")}
 function setLang(l){lang=l;reverse=false;renderMode();$("textInput").value="";$("count").textContent="0 / 1600";$("result").replaceChildren();current=null}
-function renderMode(){document.querySelectorAll("[data-lang]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.lang===lang)));const name=lang==="en"?"Angol":"Német";$("direction").textContent=(reverse?name+" → Magyar":"Magyar → "+name)+" ⇄";$("inputLabel").textContent=reverse?"Melyik kifejezést szeretnéd megérteni?":"Mit szeretnél mondani?";$("methodTitle").textContent=lang==="en"?"Hatféle angol megfogalmazás":"Német, egyszerűen";$("methodDesc").textContent=lang==="en"?"Három természetes, köznyelvi és három kifinomultabb fordítás. Nem mindegy, kinek és milyen helyzetben mondod.":"Rövid, könnyen használható mondatok, A1–A2 szinten. Egyszerű, magyar nyelvű magyarázatokkal.";const box=$("examples");box.replaceChildren();for(const item of data[lang]){let x=reverse?item.common[0][0]:item.input;box.append(button(x,()=>{$("textInput").value=x;updateCount();showDemo()}))}}
+function renderMode(){document.querySelectorAll("[data-lang]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.lang===lang)));const name=lang==="en"?"Angol":"Német";$("direction").textContent=(reverse?name+" → Magyar":"Magyar → "+name)+" ⇄";$("inputLabel").textContent=reverse?"Melyik kifejezést szeretnéd megérteni?":"Mit szeretnél mondani?";const box=$("examples");box.replaceChildren();for(const item of data[lang]){let x=reverse?item.common[0][0]:item.input;box.append(button(x,()=>{$("textInput").value=x;updateCount();showDemo()}))}}
 function updateCount(){$("count").textContent=$("textInput").value.length+" / 1600"}
 function save(text,meaning,l,original){let list=getSaved();if(list.some(x=>x.text===text&&x.language===l)){toast("Ez már szerepel a szótáradban.");return}list.unshift({id:Date.now()+"-"+Math.random().toString(36).slice(2,7),text,meaning,language:l,original});if(putSaved(list))toast("Elmentve a szótáradba")}
 function translation(item,group,lesson){const t=el("div",undefined,"translation");t.append(el("strong",item[0]),el("small",item[1]||""));const tools=el("div",undefined,"tools");tools.append(button("🔊 Hallgatás",()=>speak(item[0],lesson.direction==="reverse"?"hu":lesson.language)),button("Másolás",()=>copy(item[0])),button("☆ Mentés",()=>save(item[0],item[1]||(lesson.direction==="forward"?lesson.source:""),lesson.direction==="reverse"?"hu":lesson.language,lesson.source)));t.append(tools);group.append(t)}
@@ -35,3 +35,91 @@ function showSaved(){const q=clean($("savedSearch").value),list=getSaved().filte
 function practiceItems(){let a=getSaved();return a.length?a: data[lang].map(x=>({text:x.common[0][0],meaning:x.input,language:lang}))}
 function showPractice(){let a=practiceItems();let x=a[practiceIndex%a.length];$("practiceMeta").textContent=(practiceIndex%a.length+1)+" / "+a.length+" · "+x.language.toUpperCase();$("question").textContent=x.meaning||x.original||"Mit jelent?";$("answer").replaceChildren(el("p",x.text),button("🔊 Hallgatás",()=>speak(x.text,x.language)));$("answer").hidden=true;$("reveal").textContent="Megmutatom a választ"}
 document.querySelectorAll("[data-lang]").forEach(b=>b.onclick=()=>setLang(b.dataset.lang));document.querySelectorAll(".nav button").forEach(b=>b.onclick=()=>setView(b.dataset.view));$("direction").onclick=()=>{reverse=!reverse;renderMode();$("textInput").value="";updateCount();$("result").replaceChildren()};$("textInput").oninput=updateCount;$("textInput").onkeydown=e=>{if(e.ctrlKey&&e.key==="Enter")showDemo()};$("translateBtn").onclick=showDemo;$("chatBtn").onclick=openDialog;$("copyPrompt").onclick=()=>copy($("promptText").value);$("openChat").onclick=()=>{copy($("promptText").value)};$("importBtn").onclick=()=>{try{const l=parseImport($("importText").value);$("chatDialog").close();renderLesson(l);$("result").scrollIntoView({behavior:"smooth"})}catch(e){$("importStatus").textContent="Nem sikerült beolvasni: "+e.message}};$("savedSearch").oninput=showSaved;$("export").onclick=()=>{const blob=new Blob([JSON.stringify(getSaved(),null,2)],{type:"application/json"});const u=URL.createObjectURL(blob),a=el("a");a.href=u;a.download="nyelv-szotar.json";a.click();URL.revokeObjectURL(u)};$("reveal").onclick=()=>{$("answer").hidden=false;$("reveal").textContent="Válasz megjelenítve"};$("next").onclick=()=>{practiceIndex++;showPractice()};$("help").onclick=()=>$("helpDialog").showModal();window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installEvent=e;$("install").hidden=false});$("install").onclick=async()=>{if(installEvent){await installEvent.prompt();installEvent=null;$("install").hidden=true}else $("helpDialog").showModal()};if("serviceWorker" in navigator&&location.protocol!=="file:")navigator.serviceWorker.register("./sw.js").catch(()=>{});$("savedCount").textContent=getSaved().length;renderMode();updateCount();
+
+// Browser-native dictation. No microphone is opened until the user taps the button.
+const SpeechEngine=window.SpeechRecognition||window.webkitSpeechRecognition;
+let recognition=null;
+const voiceInput=$("textInput"),mic=$("mic"),micLabel=$("micLabel"),micStatus=$("micStatus");
+function voiceStatus(message){micStatus.textContent=message;micStatus.hidden=!message}
+function voiceState(listening){
+  mic.setAttribute("aria-pressed",String(listening));
+  mic.setAttribute("aria-label",listening?"Diktálás leállítása":"Diktálás indítása");
+  micLabel.textContent=listening?"Leállítás":"Diktálás";
+}
+function cancelDictation(){
+  const session=recognition;
+  if(!session)return;
+  recognition=null;
+  try{session.abort()}catch{}
+  voiceState(false);voiceStatus("");
+}
+function startDictation(){
+  if(recognition){
+    voiceState(false);voiceStatus("Feldolgozás…");
+    try{recognition.stop()}catch{cancelDictation()}
+    return;
+  }
+  if(!SpeechEngine){
+    voiceInput.focus();
+    voiceStatus("A böngésző nem támogatja a diktálást. Használd a billentyűzet mikrofonját vagy nyisd meg Chrome-ban / Safariban.");
+    return;
+  }
+  let session;
+  try{session=new SpeechEngine()}catch{voiceStatus("A diktálás nem érhető el ezen az eszközön.");return}
+  recognition=session;
+  const initial=voiceInput.value;
+  const prefix=initial.trimEnd()+(initial.trim()?" ":"");
+  let gotResult=false,failed=false,finalText="";
+  session.lang=reverse?(lang==="en"?"en-GB":"de-DE"):"hu-HU";
+  session.interimResults=true;
+  session.continuous=false;
+  session.maxAlternatives=1;
+  voiceState(true);voiceStatus("Mikrofon indítása…");
+  session.onstart=()=>{if(recognition===session)voiceStatus("Figyelek… Mondd a mondatot.")};
+  session.onresult=event=>{
+    if(recognition!==session)return;
+    let interim="",final="";
+    for(let i=0;i<event.results.length;i++){
+      const part=event.results[i];
+      if(part.isFinal)final+=(final?" ":"")+part[0].transcript.trim();
+      else interim+=(interim?" ":"")+part[0].transcript.trim();
+    }
+    finalText=final;
+    const captured=[final,interim].filter(Boolean).join(" ");
+    if(captured){
+      gotResult=true;
+      voiceInput.value=(prefix+captured).slice(0,1600);
+      updateCount();
+      if(final&&!interim)voiceStatus("Szöveg felismerve.");
+    }
+  };
+  session.onerror=event=>{
+    if(recognition!==session)return;
+    failed=true;
+    const errors={
+      "not-allowed":"A mikrofon nincs engedélyezve. Engedélyezd a böngészőben, majd próbáld újra.",
+      "service-not-allowed":"A beszédfelismerés nem engedélyezett. Használd a billentyűzet mikrofonját.",
+      "audio-capture":"Nem található működő mikrofon.",
+      "no-speech":"Nem hallottam beszédet. Próbáld újra.",
+      "network":"A beszédfelismeréshez internetkapcsolat szükséges lehet.",
+      "language-not-supported":"Ez a diktálási nyelv nem támogatott a böngésződben."
+    };
+    voiceStatus(errors[event.error]||"A diktálás megszakadt. Próbáld meg újra.");
+    recognition=null;voiceState(false);
+  };
+  session.onend=()=>{
+    if(recognition!==session)return;
+    recognition=null;voiceState(false);
+    if(!failed){
+      if(finalText)voiceInput.value=(prefix+finalText).slice(0,1600);
+      updateCount();
+      voiceStatus(gotResult?"Kész. Javíthatod a szöveget, majd fordíthatod.":"Nem érkezett szöveg. Próbáld újra.");
+    }
+  };
+  try{session.start()}catch{recognition=null;voiceState(false);voiceStatus("A mikrofon nem indítható. Ellenőrizd a böngésző engedélyeit.")}
+}
+mic.addEventListener("click",startDictation);
+document.querySelectorAll("[data-lang], #direction, .nav button, #translateBtn, #chatBtn, #examples").forEach(control=>control.addEventListener("click",cancelDictation,true));
+voiceInput.addEventListener("input",cancelDictation);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelDictation()});
+window.addEventListener("pagehide",cancelDictation);
